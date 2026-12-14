@@ -1,8 +1,8 @@
 # =====================================================================
 #  Stash for macOS 配置，由 Clash/clash-verge.yaml 移植
-#  需要 Stash macOS 4.3+（inline 规则集、DNS 引用 rule-set）
+#  需要 Stash macOS / iOS 5.1+（Smart 策略组、Tailscale direct-peer-udp、mrs 规则集）
 #  端口、增强模式（TUN）、局域网共享等由 Stash 界面管理，不写在这里
-#  同一份配置也可用于 iOS（3.6+），PROCESS-NAME 规则在 iOS 上会被忽略
+#  同一份配置也可用于 iOS，PROCESS-NAME 规则在 iOS 上会被忽略
 # =====================================================================
 
 # ---------------- 基础设置 ----------------
@@ -11,15 +11,15 @@ log-level: warning
 ipv6: false
 
 # ---------------- 静态 hosts ----------------
-# 如果节点 server 填的是域名且需要固定 IP，在这里加映射：
-hosts:
-  "360.com": 1.2.3.4
+# hosts 只作用于本地解析和直连；只想影响走代理的连接用 proxy-hosts
+# 需要时取消注释：
+# hosts:
+#   "nas.example.com": 192.168.122.10
 
 # ---------------- DNS ----------------
 # Stash 固定使用 fake-ip：命中代理规则的域名不在本地解析（域名直接交给节点），
 # 所以这里只需要国内 DNS，直连流量拿到国内 CDN 最优 IP。
 dns:
-  ipv6: false
   default-nameserver:
     - 223.5.5.5
     - 119.29.29.29
@@ -29,13 +29,13 @@ dns:
   nameserver:
     - https://dns.alidns.com/dns-query
     - https://doh.pub/dns-query
-  nameserver-policy:
-    "+.home.marco": system # 局域网 / Tailscale 域名交给系统 DNS
-    "+.ts.net": system
+  # *.ts.net 和 *.home.marco 不要放进 fake-ip-filter / nameserver-policy：
+  # 走 fake-ip 后域名会原样交给 Tailscale 节点，由它在 tailnet 内解析
+  # （home.marco 需在 Tailscale 后台 DNS → Split DNS 指向 192.168.122.1），
+  # 这样在外面也能用 openwrt.home.marco 访问家里。
   fake-ip-filter:
     - "rule-set:private_domain"
-    - "+.home.marco"
-    - "+.ts.net"
+    - "+.stun.*.*" # WebRTC / 游戏 NAT 探测需要真实 IP
     - "+.niekun.net"
     - "+.pool.ntp.org"
     - "time.*.com"
@@ -55,7 +55,7 @@ proxies:
     tls: true
     udp: true
     flow: xtls-rprx-vision
-    servername: www.apple.com
+    sni: www.apple.com # Stash 的 VLESS 用 sni（servername 只在 VMess 文档里出现）
     client-fingerprint: chrome
     reality-opts:
       public-key: your-reality-public-key # ← sing-box generate reality-keypair 生成的 PublicKey
@@ -66,10 +66,10 @@ proxies:
     server: 111.111.111.111 # ← 你的服务器地址
     port: 443
     ports: 40000-40500 # ← 端口跳跃范围（需服务端 iptables/nftables REDIRECT 至 443/udp）
-    password: your-hy2-password # ← 你的 Hysteria2 密码
+    auth: your-hy2-password # ← 你的 Hysteria2 密码（Stash 字段名是 auth，不是 password）
     sni: xxx.com # ← 服务端证书域名
-    up: "50 Mbps" # ← 按家宽实际上行带宽填写
-    down: "300 Mbps"
+    up-speed: 50 # ← Mbps，整数；按家宽实际上行带宽填写（Stash 字段名是 up-speed / down-speed）
+    down-speed: 300
     skip-cert-verify: false
 
   - name: out-vmess
@@ -91,25 +91,44 @@ proxies:
       headers:
         Host: xxx.com
 
+  # Stash 内置 Tailscale（文档：https://stash.wiki/proxy-protocols/proxy-types#tailscale）
+  # 启动后会自动把 MagicDNS 后缀（*.ts.net）和各节点的 100.x / fd7a: 地址路由到这里，
+  # 且优先于下面的 rules，所以不需要再为 tailnet 单独写规则。
+  # 首次登录：代理列表 → 本节点菜单 → Tailscale 页面 → 开始认证
+  # （也可以填 auth-key 自动加入，但不要把密钥提交到仓库）
+  # 独立 Tailscale App 与 Stash 不能同时连接（macOS 同时只允许一个 VPN），二者独立使用即可
+  - name: tailscale
+    type: tailscale
+    # hostname 不填时使用系统设备名，Mac 和 iPhone 共用这份配置也不会重名
+    # hostname: stash-mac
+    # auth-key: tskey-auth-xxxxxxxxxxxxxxxx
+    # exit-node: home-router # 把本节点当作代理出口时使用的 exit node，不填则自动选
+    # 国内连不上 Tailscale 控制面和 DERP，经由固定节点拨号
+    # （文档没说明 dialer-proxy 能否指向 smart 组，且 smart 会换出口导致控制连接重连）
+    dialer-proxy: out-reality
+    # 打洞 UDP 走本地网络直连（P2P 更快），控制面和 DERP 仍经 dialer-proxy
+    # 代价：控制面和 tailnet 里的设备能看到本机公网 IP
+    direct-peer-udp: true
+
 # ---------------- 策略组 ----------------
 proxy-groups:
-  # Stash 5.1 正式发布后可升级为 smart 组：
-  #   type: smart
-  #   policy-priority: 'out-reality:0.8;out-hy2:1.0;out-vmess:1.3'
+  # Smart（5.1+ Beta，文档：https://stash.wiki/proxy-protocols/smart-group）
+  # 按每个网站的真实流量表现选节点，自动容灾，替代 url-test / fallback；
+  # 组名与其他客户端的 fallback 组保持一致。只能包含真实节点（不能放 DIRECT / REJECT /
+  # 其它策略组），不能手动选当前节点；interval / lazy / tolerance 对 smart 无效
   - name: 🛟 自动容灾
-    type: fallback
+    type: smart
     proxies: [out-reality, out-hy2, out-vmess]
-    url: https://www.gstatic.com/generate_204
-    interval: 180
-    lazy: true
+    policy-priority: "out-reality:0.8;out-hy2:1.0;out-vmess:1.3" # 权重 <1 更优先，>1 降低优先级
 
   - name: 🚀 节点选择
     type: select
-    proxies: [🛟 自动容灾, out-reality, out-hy2, out-vmess, DIRECT]
+    proxies: [🛟 自动容灾, out-reality, out-hy2, out-vmess, tailscale, DIRECT]
 
+  # Smart 会在节点间切换，出口 IP 不固定；AI 服务风控严格，默认用固定节点
   - name: 🤖 AI 服务
     type: select
-    proxies: [🚀 节点选择, 🛟 自动容灾, out-reality, out-hy2, out-vmess, DIRECT]
+    proxies: [out-reality, out-hy2, out-vmess, 🚀 节点选择, 🛟 自动容灾, DIRECT]
 
   - name: 🛑 广告拦截
     type: select
@@ -120,9 +139,10 @@ proxy-groups:
     proxies: [🚀 节点选择, DIRECT]
 
 # ---------------- 规则集 ----------------
+# mrs 是二进制格式，体积更小、加载更快、更省内存（iOS 网络扩展有内存上限）
 rule-anchor:
-  domain: &domain { behavior: domain, format: yaml, interval: 86400 }
-  ipcidr: &ipcidr { behavior: ipcidr, format: yaml, interval: 86400 }
+  domain: &domain { behavior: domain, format: mrs, interval: 86400 }
+  ipcidr: &ipcidr { behavior: ipcidr, format: mrs, interval: 86400 }
 
 rule-providers:
   # —— 自定义内联列表 ——
@@ -137,8 +157,6 @@ rule-providers:
     type: inline
     behavior: domain
     payload:
-      - "+.ts.net"
-      - "+.home.marco"
       - "+.niekun.net"
       - "+.240128.xyz"
       - "+.pages.dev"
@@ -148,13 +166,6 @@ rule-providers:
       - "+.mzstatic.com"
       - "+.ls.apple.com"
       - "+.cdn-apple.com"
-  custom_proxy:
-    type: inline
-    behavior: domain
-    payload:
-      - "+.tailscale.com"
-      - "+.testflight.apple.com"
-      - "+.jsdelivr.net"
   custom_proxy_ip:
     type: inline
     behavior: ipcidr
@@ -172,122 +183,112 @@ rule-providers:
   private_domain:
     {
       <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/private.yaml",
+      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/private.mrs",
     }
   ads:
     {
       <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-ads-all.yaml",
+      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-ads-all.mrs",
     }
   cn_domain:
     {
       <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.yaml",
+      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.mrs",
     }
   speedtest:
     {
       <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/speedtest.yaml",
+      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/speedtest.mrs",
     }
   apple_cn:
     {
       <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/apple-cn.yaml",
+      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/apple-cn.mrs",
     }
   google_cn:
     {
       <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/google-cn.yaml",
-    }
-  aws_cn:
-    {
-      <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/aws-cn.yaml",
-    }
-  cloudflare_cn:
-    {
-      <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cloudflare-cn.yaml",
+      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/google-cn.mrs",
     }
   games_cn:
     {
       <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-games@cn.yaml",
+      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-games@cn.mrs",
     }
   openai:
     {
       <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/openai.yaml",
+      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/openai.mrs",
     }
   anthropic:
     {
       <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/anthropic.yaml",
+      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/anthropic.mrs",
     }
   gemini:
     {
       <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/google-gemini.yaml",
+      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/google-gemini.mrs",
     }
   perplexity:
     {
       <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/perplexity.yaml",
+      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/perplexity.mrs",
     }
   geolocation_not_cn:
     {
       <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/geolocation-!cn.yaml",
+      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/geolocation-!cn.mrs",
     }
 
   # —— IP 规则集 ——
   private_ip:
     {
       <<: *ipcidr,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/private.yaml",
+      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/private.mrs",
     }
   cn_ip:
     {
       <<: *ipcidr,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/cn.yaml",
+      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/cn.mrs",
     }
   telegram_ip:
     {
       <<: *ipcidr,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/telegram.yaml",
+      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/telegram.mrs",
     }
   google_ip:
     {
       <<: *ipcidr,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/google.yaml",
+      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/google.mrs",
     }
   twitter_ip:
     {
       <<: *ipcidr,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/twitter.yaml",
+      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/twitter.mrs",
     }
 
 # ---------------- 规则 ----------------
 rules:
+  # 家里局域网：无论在家还是在外，都经 Tailscale 访问
+  # （需 OpenWrt 加入 tailnet 并 --advertise-routes=192.168.122.0/24，后台批准该子网路由）
+  # 在家时 direct-peer-udp 会在局域网内直连，几乎没有额外开销
+  - DOMAIN-SUFFIX,home.marco,tailscale
+  - IP-CIDR,192.168.122.0/24,tailscale,no-resolve
+
   # 内网 IP 最先直连（Tailscale 的端口映射、访问路由器等不会被送进代理）
   - RULE-SET,private_ip,DIRECT,no-resolve
   - RULE-SET,custom_direct_ip,DIRECT,no-resolve
 
-  # 国外 QUIC 拒绝，让浏览器回落到 TCP
-  - AND,((NETWORK,udp),(DST-PORT,443),(RULE-SET,geolocation_not_cn)),REJECT,no-track
+  # 国外 QUIC 不用单独拒绝：Stash 代理节点默认 block-quic，浏览器会自动回落到 TCP
   # NTP 时间校准直连
   - AND,((NETWORK,udp),(DST-PORT,123)),DIRECT
 
-  # Tailscale：UDP 打洞直连，TCP（控制面、DERP、测速）走代理
-  # 三个进程名分别对应：Homebrew 版 / App Store 版 / 官网独立版
-  - AND,((OR,((PROCESS-NAME,tailscaled),(PROCESS-NAME,IPNExtension),(PROCESS-NAME,io.tailscale.ipn.macsys.network-extension))),(NETWORK,udp)),DIRECT
-  - PROCESS-NAME,tailscaled,🚀 节点选择
-  - PROCESS-NAME,IPNExtension,🚀 节点选择
-  - PROCESS-NAME,io.tailscale.ipn.macsys.network-extension,🚀 节点选择
   # RustDesk：UDP 打洞直连
   - AND,((PROCESS-NAME,RustDesk),(NETWORK,udp)),DIRECT
 
-  - RULE-SET,custom_reject,REJECT
+  # pre-matching：DNS 阶段就返回空结果，连接都不会建立
+  - RULE-SET,custom_reject,REJECT,pre-matching
   - RULE-SET,ads,🛑 广告拦截
   - RULE-SET,private_domain,DIRECT
   - RULE-SET,custom_direct,DIRECT
@@ -297,8 +298,6 @@ rules:
   - RULE-SET,speedtest,DIRECT
   - RULE-SET,apple_cn,DIRECT
   - RULE-SET,google_cn,DIRECT
-  - RULE-SET,aws_cn,DIRECT
-  - RULE-SET,cloudflare_cn,DIRECT
   - RULE-SET,games_cn,DIRECT
 
   # BT 客户端直连
@@ -312,8 +311,7 @@ rules:
   - RULE-SET,gemini,🤖 AI 服务
   - RULE-SET,perplexity,🤖 AI 服务
 
-  # 国外
-  - RULE-SET,custom_proxy,🚀 节点选择
+  # 国外（需要额外走代理的域名，确认不在 geolocation-!cn 里再单独加规则）
   - RULE-SET,geolocation_not_cn,🚀 节点选择
 
   # IP 规则（放在所有域名规则之后）
