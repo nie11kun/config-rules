@@ -3,6 +3,10 @@
 #  TUN 相关设置（堆栈、排除网段等）由 Verge 界面管理，不写在这里：
 #    设置 → 虚拟网卡模式 → 齿轮 → 堆栈选 Mixed
 #    排除网段 (route-exclude-address) 添加：100.64.0.0/10、192.168.122.0/24
+#  在外面经 Tailscale 访问家里（*.home.marco、*.ts.net、192.168.122.x）要绕过 mihomo：
+#    TUN 开启时 mihomo 的直连和 DNS 查询会绑定物理网卡（auto-detect-interface），到不了 Tailscale
+#    只用 TUN：不用处理，Windows 会把这些域名直接交给 Tailscale 解析，网段已在上面排除
+#    开系统代理：在「系统代理」绕过列表添加 *.home.marco、*.ts.net（默认列表已含 192.168.*）
 # =====================================================================
 
 # ---------------- 基础设置 ----------------
@@ -21,9 +25,9 @@ profile:
   store-fake-ip: true
 
 # ---------------- 静态 hosts ----------------
-# 如果节点 server 填的是域名（如 360.com）且需要固定 IP，在这里加映射：
-hosts:
-  "360.com": 1.2.3.4
+# 如果节点 server 填的是域名且需要固定 IP，取消注释：
+# hosts:
+#   "xxx.com": 111.111.111.111
 
 # ---------------- 流量嗅探 ----------------
 sniffer:
@@ -41,6 +45,9 @@ sniffer:
   skip-domain:
     - "+.push.apple.com"
     - "Mijia Cloud"
+    # 内网 / Tailscale 域名不用嗅探结果覆盖目标
+    - "+.home.marco"
+    - "+.ts.net"
 
 # ---------------- DNS ----------------
 dns:
@@ -76,13 +83,18 @@ dns:
   direct-nameserver: # 直连流量用国内 DNS，拿国内 CDN 最优 IP
     - https://dns.alidns.com/dns-query
     - https://doh.pub/dns-query
+  # 直连默认不看 nameserver-policy，开启后 *.home.marco / *.ts.net 直连时才会用下面指定的 DNS，
+  # 而不是送去国内 DoH。注意：在外面且 TUN 开启时，mihomo 仍连不到这些 DNS（见文件开头说明）
+  direct-nameserver-follow-policy: true
   nameserver-policy:
-    "+.home.marco": [100.100.100.100, system] # 出门走 Tailscale Split DNS，在家回落系统 DNS
+    # 多个上游是并发查询、先到先用，NXDOMAIN 也算有效结果，所以不能写 system：
+    # 在外面时当地 DNS 会抢先返回“域名不存在”。100.100.100.100 是 Tailscale Split DNS，192.168.122.1 是家里路由器
+    "+.home.marco": [100.100.100.100, 192.168.122.1]
     "+.ts.net": 100.100.100.100 # Tailscale MagicDNS，避免与系统 DNS 指向 Mihomo 形成回环
     "+.tailscale.com,+.tailscale.io":
       - https://dns.alidns.com/dns-query
       - https://doh.pub/dns-query
-    "rule-set:private_domain,cn_domain,apple_cn,google_cn,aws_cn,cloudflare_cn,games_cn,speedtest":
+    "rule-set:private_domain,cn_domain,apple_cn,google_cn,games_cn,speedtest":
       - https://dns.alidns.com/dns-query
       - https://doh.pub/dns-query
   nameserver:
@@ -212,12 +224,14 @@ rule-providers:
       - "+.mzstatic.com"
       - "+.ls.apple.com"
       - "+.cdn-apple.com"
-  custom_proxy:
+  custom_ai: # AI 相关但不在 AI 规则集里的域名
     type: inline
     behavior: domain
     payload:
-      - "+.testflight.apple.com"
-      - "+.jsdelivr.net"
+      - "+.openrouter.ai"
+      - "+.codeium.com"
+      - "+.gamma.app"
+      - "+.withpersona.com"
   custom_proxy_ip:
     type: inline
     behavior: ipcidr
@@ -266,18 +280,6 @@ rule-providers:
       <<: *domain,
       url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/google-cn.mrs",
       path: ./ruleset/google_cn.mrs,
-    }
-  aws_cn:
-    {
-      <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/aws-cn.mrs",
-      path: ./ruleset/aws_cn.mrs,
-    }
-  cloudflare_cn:
-    {
-      <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cloudflare-cn.mrs",
-      path: ./ruleset/cloudflare_cn.mrs,
     }
   games_cn:
     {
@@ -374,8 +376,6 @@ rules:
   - RULE-SET,speedtest,DIRECT
   - RULE-SET,apple_cn,DIRECT
   - RULE-SET,google_cn,DIRECT
-  - RULE-SET,aws_cn,DIRECT
-  - RULE-SET,cloudflare_cn,DIRECT
   - RULE-SET,games_cn,DIRECT
 
   # BT 客户端直连
@@ -387,13 +387,13 @@ rules:
   - PROCESS-NAME,BitComet.exe,DIRECT
 
   # AI 服务
+  - RULE-SET,custom_ai,🤖 AI 服务
   - RULE-SET,openai,🤖 AI 服务
   - RULE-SET,anthropic,🤖 AI 服务
   - RULE-SET,gemini,🤖 AI 服务
   - RULE-SET,perplexity,🤖 AI 服务
 
-  # 国外
-  - RULE-SET,custom_proxy,🚀 节点选择
+  # 国外（需要额外走代理的域名，确认不在 geolocation-!cn 里再单独加规则）
   - RULE-SET,geolocation_!cn,🚀 节点选择
 
   # IP 规则（放在所有域名规则之后，等效原 v2ray 的 IpIfNonMatch）

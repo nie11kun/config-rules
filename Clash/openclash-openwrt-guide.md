@@ -298,14 +298,17 @@ grep -n "respect-rules" /etc/openclash/openclash.yaml   # 应为 true
 - **规则集路径**：OpenClash 会把 rule-providers 的 `path` 统一改到 `./rule_provider/`，实际文件位于 `/etc/openclash/rule_provider/`。
 - **`*.home.marco` 内网域名**：
   - 在 `fake-ip-filter` 里，所以返回真实 IP，不会被分配假地址；
-  - `nameserver-policy` 把它交给本机的 dnsmasq（`127.0.0.1`）解析；
+  - `nameserver-policy` 把它交给本机的 dnsmasq（`127.0.0.1`）解析；`direct-nameserver-follow-policy: true` 让直连流量也遵循这条，否则会改用 `direct-nameserver` 的国内 DoH 而解析失败；
   - 嗅探的 `skip-domain` 也包含它，避免直连时拿域名去国内 DNS 解析而失败。
 - **个人站 `niekun.net`**：直连，并且在 `fake-ip-filter` 里需要真实解析，所以在 `nameserver-policy` 里单独交给国内 DoH，不依赖经代理的国外 DoH。
 - **Tailscale 控制面与 DERP 防撕裂**：`+.ts.net`、`+.tailscale.com`、`+.tailscale.io` 需同时加入 `fake-ip-filter`、`nameserver-policy`（国内 DoH）和 `custom_direct`，配合 `enable_meta_sniffer='1'` 使用；避免控制面/DERP TCP 走代理超时而 UDP 打洞走直连导致路径撕裂。
 - **节点关闭 TFO（`tfo: false`）**：国内家宽和光猫对 TCP Fast Open 丢包率较高，容易造成 `context deadline exceeded` 或 `i/o timeout`，模板里默认关闭。
-- **多端 Fake-IP 网段错开**：如果电脑端同时运行 Clash Verge（mihomo），建议把电脑端的 `fake-ip-range` 设为 `198.19.0.1/16`（与路由器 `198.18.0.1/16` 错开），并在 Clash Verge TUN 排除网段中添加 `100.64.0.0/10` 和 `192.168.122.0/24`，同时把 Verge 的 `nameserver-policy` 中 `+.home.marco` 设为 `[100.100.100.100, system]`，确保在家和出门连 Tailscale 都能解析内网域名。
+- **多端 Fake-IP 网段错开**：如果电脑端同时运行 Clash Verge（mihomo），建议把电脑端的 `fake-ip-range` 设为 `198.19.0.1/16`（与路由器 `198.18.0.1/16` 错开），并在 Clash Verge TUN 排除网段中添加 `100.64.0.0/10` 和 `192.168.122.0/24`，同时把 Verge 的 `nameserver-policy` 中 `+.home.marco` 设为 `[100.100.100.100, 192.168.122.1]`（不要写 `system`：多个上游是并发查询、先到先用，在外面时当地 DNS 会抢先返回 NXDOMAIN），并开启 `direct-nameserver-follow-policy: true`。
+- **电脑端在外访问家里要绕过 mihomo**：Verge 开启 TUN 后，mihomo 的直连流量和 DNS 查询会绑定物理网卡（`auto-detect-interface`），到不了 Tailscale，所以在外面从代理端口（7897）访问 `*.home.marco` 会返回 502，上面的 DNS 设置也解决不了。
+  - 只用 TUN：不用处理。Windows 会把 `*.home.marco`、`*.ts.net` 的查询直接交给 Tailscale，`192.168.122.0/24` 已在 TUN 排除网段里。
+  - 开启系统代理：在 Verge 的系统代理绕过列表里添加 `*.home.marco` 和 `*.ts.net`。
 - **Tailscale 和内网网段**：`100.64.0.0/10`、`fd7a:115c:a1e0::/48`、`192.168.x.x` 都在 `private_ip` 规则集里，这是第一条规则，全部直连。
-- **未匹配的 UDP 直连**：Tailscale、RustDesk 打洞以及 BT、游戏 P2P 大多是直接连 IP 的 UDP。送进代理会导致打洞失败，所以兜底规则前面加了 `NETWORK,UDP,DIRECT`。
+- **未匹配的 UDP 直连**：Tailscale、RustDesk 打洞以及 BT、游戏 P2P 大多是直接连 IP 的 UDP。送进代理会导致打洞失败，所以兜底规则前面加了 `NETWORK,UDP,DIRECT`。它前面还有一条拒绝 UDP 443 的规则，让规则集没收录的国外网站从 QUIC 回落到 TCP 走代理，而不是直连；如果局域网设备自己连 VPS 的 UDP 443（如 Hysteria2），要把 VPS IP 加进 `custom_direct_ip`。
 - **自定义列表只放上游规则集没收录的域名**：增删前可以先查一下域名是否已在 `geolocation-!cn`、`cn` 等规则集里，避免重复。
 - **GLOBAL 组**：配置里重新定义了内置的 GLOBAL 组，只列出 🚀 节点选择、out-vmess、DIRECT。它只在全局模式下起作用。
 

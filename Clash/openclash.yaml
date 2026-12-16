@@ -90,6 +90,9 @@ dns:
   direct-nameserver: # 直连流量用国内 DNS，拿国内 CDN 最优 IP
     - https://dns.alidns.com/dns-query
     - https://doh.pub/dns-query
+  # 直连默认不看 nameserver-policy，开启后 *.home.marco 直连时才会用下面指定的 DNS，
+  # 否则从代理端口访问内网域名会被送去国内 DoH 而解析失败
+  direct-nameserver-follow-policy: true
   nameserver-policy:
     # 内网域名交回本机 dnsmasq（base.conf 的 address= 本地应答，不会再转发回 Clash）
     "+.home.marco": 127.0.0.1
@@ -101,7 +104,7 @@ dns:
     "+.tailscale.com,+.tailscale.io":
       - https://dns.alidns.com/dns-query
       - https://doh.pub/dns-query
-    "rule-set:private_domain,cn_domain,apple_cn,google_cn,aws_cn,cloudflare_cn,games_cn,speedtest":
+    "rule-set:private_domain,cn_domain,apple_cn,google_cn,games_cn,speedtest":
       - https://dns.alidns.com/dns-query
       - https://doh.pub/dns-query
   nameserver:
@@ -367,18 +370,6 @@ rule-providers:
       url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/google-cn.mrs",
       path: ./ruleset/google_cn.mrs,
     }
-  aws_cn:
-    {
-      <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/aws-cn.mrs",
-      path: ./ruleset/aws_cn.mrs,
-    }
-  cloudflare_cn:
-    {
-      <<: *domain,
-      url: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cloudflare-cn.mrs",
-      path: ./ruleset/cloudflare_cn.mrs,
-    }
   games_cn:
     {
       <<: *domain,
@@ -464,7 +455,7 @@ rules:
   - RULE-SET,private_domain,DIRECT
   - RULE-SET,custom_direct,DIRECT
 
-  # 自定义代理（放在国内规则前面，像 testflight.apple.com 这类才不会被 apple_cn 先命中）
+  # 自定义代理（放在国内规则前面，像 hdchina.org、agora.io 这类才不会被 cn_domain 先命中）
   - RULE-SET,custom_ai,🤖 AI 服务
   - RULE-SET,openai,🤖 AI 服务
   - RULE-SET,anthropic,🤖 AI 服务
@@ -477,8 +468,6 @@ rules:
   - RULE-SET,speedtest,DIRECT
   - RULE-SET,apple_cn,DIRECT
   - RULE-SET,google_cn,DIRECT
-  - RULE-SET,aws_cn,DIRECT
-  - RULE-SET,cloudflare_cn,DIRECT
   - RULE-SET,games_cn,DIRECT
 
   # 国外
@@ -491,7 +480,10 @@ rules:
   - RULE-SET,twitter_ip,🚀 节点选择,no-resolve
   - RULE-SET,cn_ip,DIRECT
 
-  # 未匹配的 UDP 直连：Tailscale / RustDesk 打洞、BT、游戏 P2P 等大多是纯 IP 的 UDP，
+  # 规则集没收录的国外网站：QUIC 也拒绝，回落到 TCP 走代理，否则会命中下面的 UDP 直连
+  # （国内 QUIC 已被上面的 cn 规则直连；局域网设备自己连 VPS 的 UDP 443 时，把 VPS IP 加进 custom_direct_ip）
+  - AND,((NETWORK,UDP),(DST-PORT,443)),REJECT
+  # 其余未匹配的 UDP 直连：Tailscale / RustDesk 打洞、BT、游戏 P2P 等大多是纯 IP 的 UDP，
   # 送进代理会打洞失败（原 v2ray 方案只代理 TCP，UDP 本来就是直连）
   - NETWORK,UDP,DIRECT
 
