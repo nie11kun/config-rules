@@ -1,0 +1,14 @@
+#!name=marco-mitm
+#!desc=HTTPS 解密（MITM）独立开关，按需启用（如配合 google.module）
+
+# 使用说明：
+# 1. 首次使用前需在主配置中完成 CA 证书安装与系统信任：
+#    配置文件 ⓘ → HTTPS 解密 → 证书 → 生成新的 CA 证书 → 安装描述文件 → 系统「通用 → 关于本机 → 证书信任设置」开启信任
+#    完成后可关闭主配置中的「HTTPS 解密」开关，日常仅通过启用/禁用本模块控制 MITM
+# 2. 若经常在多个配置文件间切换且不想重复安装证书，可在 App 本地另建独立证书模块
+#    （切勿将真实 ca-p12 提交到仓库），填入已信任证书的 ca-passphrase 与 ca-p12
+
+[MITM]
+enable = true
+# Shadowrocket 2.2.81+ 支持通过 HTTP/2 进行 MITM，按需取消注释
+# h2 = true

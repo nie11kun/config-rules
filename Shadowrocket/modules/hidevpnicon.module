@@ -1,5 +1,6 @@
 #!name=marco-hidevpnicon
 #!desc=personal use hide vpn icon
+# 注意：App 设置内已原生提供「排除路由 0.0.0.0/31」开关；该方式利用系统特性可能导致网络异常，日常不建议启用
 
 [General]
 tun-excluded-routes = %APPEND% 0.0.0.0/31

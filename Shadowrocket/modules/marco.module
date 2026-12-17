@@ -2,7 +2,8 @@
 #!desc=personal use frp http-proxy
 
 [Rule]
-DOMAIN-SUFFIX,home.marco,ESXI-HTTP_PROXY
+# home.marco 已迁移至 common.module 通过 Shadowrocket 内置 Tailscale 访问；保留 work.marco 备用
+# DOMAIN-SUFFIX,home.marco,ESXI-HTTP_PROXY
 
 # 如果不能配置路由器，windows 下需配置 hosts 使自定义 URL 指向本机本地 IP
 # 127.0.0.1 pc.work.marco

@@ -11,7 +11,7 @@ My personal used proxy configs.
 | `Clash/openclash-openwrt-guide.md` | OpenWrt 23.05 安装配置 OpenClash 的完整教程（含迁移、验证、排障、回滚） |
 | `Stash/stash.yaml` | Stash 配置（macOS 4.3+ / iOS 3.6+），由 Clash 配置移植 |
 | `Shadowrocket/*.conf` | Shadowrocket 配置：`part_proxy`（分流）、`all_proxy`（全局代理）、`all_direct`（全局直连） |
-| `Shadowrocket/modules/` | Shadowrocket 模块，`common.module` 是三份配置共用的规则 |
+| `Shadowrocket/modules/` | Shadowrocket 模块，`common.module` 是三份配置共用的规则（含内置 Tailscale 路由、DNS/QUIC 优化），`mitm.module` 为按需启用的 HTTPS 解密开关 |
 | `v2ray/V5/client/conf.d/` | v2ray v5 客户端配置（jsonv5，多文件） |
 | `v2ray/V5/client/openwrt/` | OpenWrt 透明代理：配置、init.d、iptables / dnsmasq 脚本 |
 | `v2ray/V5/server/` | 服务端配置、nginx 反代、systemd 单元 |
@@ -30,7 +30,7 @@ My personal used proxy configs.
 - UUID：Clash / Stash 里是 `uuid-uuid-uuid-uuid`，v2ray 配置里按各文件注释填写
 - WebSocket 路径：Clash / Stash 里是 `/path`，v2ray 里是 `/proxypath`（客户端、服务端、nginx 三处需保持一致）
 - `hosts` / DNS 里的 `1.2.3.4`：示例映射，按需修改或删除
-- Shadowrocket 规则里的节点名 `NIEKUN-REALITY` / `NIEKUN-HY2` / `NIEKUN-VMESS`：供 `[Proxy Group]` 中 `NIEKUN-AUTO` fallback 组引用，需与 App 内节点名称一致
+- Shadowrocket 规则里的节点名 `NIEKUN-REALITY` / `NIEKUN-HY2` / `NIEKUN-VMESS`：供 `[Proxy Group]` 中 `PROXY-SELECT`、`AI` 与 `NIEKUN-AUTO` fallback 组引用，需与 App 内节点名称一致；内置 Tailscale 需 Shadowrocket 2.2.89+ 在 `设置 → Tailscale` 启用登录并打开「使用 Tailscale 子网」
 - REALITY 参数：`your-reality-private-key` / `your-reality-public-key` / `1234abcd` 通过 `sing-box generate reality-keypair` 与 `sing-box generate rand --hex 4` 生成（YAML 中 `short-id` 加双引号）
 - Hysteria2 密码：`your-hy2-password`（证书路径 `/path/to/fullchain.pem` 与 `/path/to/privkey.pem`）
 

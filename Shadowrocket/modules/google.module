@@ -1,12 +1,12 @@
 #!name=marco-google
-#!desc=personal use google url rewrite
+#!desc=personal use google url rewrite (需启用 mitm.module 或开启 HTTPS 解密)
 
 [URL Rewrite]
 # Redirect Google Search Service
-^https?:\/\/(www.)?(g|google)\.cn https://www.google.com 302
+^https?:\/\/(www\.)?(g|google)\.cn https://www.google.com 302
 
 # Redirect Google Maps Service
-^https?:\/\/(ditu|maps).google\.cn https://maps.google.com 302
+^https?:\/\/(ditu|maps)\.google\.cn https://maps.google.com 302
 
 [MITM]
-hostname = %APPEND% www.google.cn
+hostname = %APPEND% google.cn, *.google.cn, g.cn, *.g.cn
