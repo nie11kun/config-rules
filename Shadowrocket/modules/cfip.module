@@ -1,9 +1,0 @@
-#!name=marco-cfip
-#!desc=personal use cf ip
-
-# 给我的域名指定 CF 中转地址，加速访问速度
-# https://github.com/ip-scanner/cloudflare/blob/daily
-
-[Host]
-# 注意：若节点 server 或个人站使用 niekun.net，勿启用过期单 IP 避免劫持失联
-# niekun.net = 8.222.140.87
